@@ -85,7 +85,7 @@ jobs:
             $files = (git diff --name-only --diff-filter=U) -join "`n- "
             git merge --abort
             $body = "Upstream commit $upstreamSha changed the same lines as an addon, so it could not be merged automatically.`n`nConflicting files:`n- $files`n`nMerge it by hand (``git fetch upstream; git merge upstream/main``), keep both sides, push, and the next run will build."
-            gh issue create --title "Addons: upstream merge conflict ($($upstreamSha.Substring(0,7)))" --body $body
+            gh issue create --repo ${{ github.repository }} --title "Addons: upstream merge conflict ($($upstreamSha.Substring(0,7)))" --body $body
             throw 'Upstream merge conflict - see the issue opened in this repository.'
           }
           git push origin HEAD:main
@@ -144,6 +144,6 @@ jobs:
           $notes = "Built from upstream ddeverill/SteamlessController@$($up.Substring(0,7)) plus this fork's addons:`n" +
                    "- Trackpads on/off switch`n- Haptic vibration on/off switch`n- Check for Updates switch (checks on launch)`n`n" +
                    "The installer is unsigned, so Windows SmartScreen may ask you to confirm (More info -> Run anyway)."
-          gh release create $tag dist\SteamlessController-Addons-Setup.exe dist\SteamlessController-Addons-exes.zip `
+          gh release create $tag --repo ${{ github.repository }} dist\SteamlessController-Addons-Setup.exe dist\SteamlessController-Addons-exes.zip `
             --target (git rev-parse HEAD).Trim() --title "SteamlessController + addons ($tag)" --notes $notes --latest
           if ($LASTEXITCODE -ne 0) { throw 'release failed' }
