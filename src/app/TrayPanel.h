@@ -23,6 +23,8 @@ public:
         Startup, EnableOnLaunch, Notifications,
         OpenLog, Exit,
         EnableDevice,
+        // Addons
+        Trackpads, Haptics, UpdateCheck,
     };
 
     struct Model {
@@ -38,6 +40,10 @@ public:
         bool startup        = false;
         bool enableOnLaunch = false;  // only drawn in Manual mode
         bool notifications  = false;
+        // Addons
+        bool trackpads      = true;
+        bool haptics        = true;
+        bool updateCheck    = true;
 
         bool operator==(const Model&) const = default;
     };

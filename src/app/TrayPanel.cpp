@@ -103,6 +103,9 @@ const wchar_t* RowLabel(Action a) {
     switch (a) {
     case Action::Startup:        return L"Start with Windows";
     case Action::EnableOnLaunch: return L"Enable on Launch";
+    case Action::Trackpads:      return L"Trackpads";
+    case Action::Haptics:        return L"Haptic Vibration";
+    case Action::UpdateCheck:    return L"Check for Updates";
     default:                     return L"Show Notifications";
     }
 }
@@ -129,6 +132,9 @@ const wchar_t* AutomationId(Action a) {
     case Action::OpenLog:        return L"EventLog";
     case Action::Exit:           return L"Exit";
     case Action::EnableDevice:   return L"ReenableDevice";
+    case Action::Trackpads:      return L"Addons.Trackpads";
+    case Action::Haptics:        return L"Addons.Haptics";
+    case Action::UpdateCheck:    return L"Addons.UpdateCheck";
     }
     return L"";
 }
@@ -161,8 +167,8 @@ struct Layout {
     D2D1_RECT_F customize{};
 
     int         rowCount = 0;
-    Action      rowAct[3]{};
-    D2D1_RECT_F row[3]{};
+    Action      rowAct[8]{};
+    D2D1_RECT_F row[8]{};
 
     D2D1_RECT_F footer{}, logBtn{}, exitBtn{};
 };
@@ -605,6 +611,9 @@ struct TrayPanel::Impl : PanelAccessibility::Host {
         lo.rowAct[lo.rowCount++] = Action::Startup;
         if (model.manual || launchT > 0.f) lo.rowAct[lo.rowCount++] = Action::EnableOnLaunch;
         lo.rowAct[lo.rowCount++] = Action::Notifications;
+        lo.rowAct[lo.rowCount++] = Action::Trackpads;
+        lo.rowAct[lo.rowCount++] = Action::Haptics;
+        lo.rowAct[lo.rowCount++] = Action::UpdateCheck;
         for (int i = 0; i < lo.rowCount; ++i) {
             const bool launch = (lo.rowAct[i] == Action::EnableOnLaunch);
             const float h = launch ? 40.f * launchT : 40.f;
@@ -658,6 +667,9 @@ struct TrayPanel::Impl : PanelAccessibility::Host {
         switch (a) {
         case Action::Startup:        return model.startup;
         case Action::EnableOnLaunch: return model.enableOnLaunch;
+        case Action::Trackpads:      return model.trackpads;
+        case Action::Haptics:        return model.haptics;
+        case Action::UpdateCheck:    return model.updateCheck;
         default:                     return model.notifications;
         }
     }

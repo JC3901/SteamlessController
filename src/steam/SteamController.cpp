@@ -1,4 +1,5 @@
 #include "SteamController.h"
+#include "addons/AddonFlags.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -412,6 +413,10 @@ void SteamController::SetRumble(uint8_t largeMotor, uint8_t smallMotor) {
 SteamController::RumbleFrame SteamController::CurrentRumbleFrameLocked(
     std::chrono::steady_clock::time_point now) const
 {
+    // Addons: haptics off silences the actuators outright. A zero frame here
+    // is what both SetRumble and the rumble loop send, so a rumble already
+    // playing stops within one loop period.
+    if (!AddonFlags::Haptics()) return RumbleFrame{};
     RumbleFrame frame{m_rumbleBaseLeft, m_rumbleBaseRight};
     if (m_rumbleBoostUntil > now) {
         if (m_rumbleBoostLeft  > frame.left)  frame.left  = m_rumbleBoostLeft;
@@ -520,6 +525,7 @@ bool SteamController::SendRumbleOutput(uint16_t leftSpeed, uint16_t rightSpeed) 
 
 bool SteamController::SendTrackpadPulseOutput(uint8_t side, uint16_t onUs, uint16_t offUs,
                                                uint16_t repeatCount, int16_t gainDb) {
+    if (!AddonFlags::Haptics()) return true;  // Addons: haptics off — dropped, not failed
     if (!m_device.IsOpen()) return false;
 
     uint8_t buf[10] = {};
@@ -535,6 +541,7 @@ bool SteamController::SendTrackpadPulseOutput(uint8_t side, uint16_t onUs, uint1
 }
 
 bool SteamController::SendTrackpadCommandOutput(uint8_t side, uint8_t command, int8_t gainDb) {
+    if (!AddonFlags::Haptics()) return true;  // Addons: haptics off — dropped, not failed
     if (!m_device.IsOpen()) return false;
 
     uint8_t buf[4] = {};

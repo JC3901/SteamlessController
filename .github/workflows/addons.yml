@@ -1,0 +1,149 @@
+# Keeps this fork's addons in every build.
+#
+# Once a day (and whenever you push, or press "Run workflow"):
+#   1. merges the newest ddeverill/SteamlessController main into this fork,
+#      so upstream's fixes arrive with the addons still on top;
+#   2. builds the app and the installer (unsigned — there is no SignPath here);
+#   3. publishes a GitHub release tagged addons-v<version>-r<run>, which is what
+#      the app's "Check for Updates" switch looks for.
+#
+# A scheduled run with nothing new upstream stops after step 1, so releases
+# only appear when something actually changed.
+#
+# If upstream ever changes the same lines as an addon, the merge stops, an issue
+# is opened in this fork describing it, and nothing is built until it is fixed.
+#
+# Optional secret ADDONS_PAT: a token with "repo" and "workflow" scopes. Only
+# needed if upstream changes files under .github/workflows, which the built-in
+# token is not allowed to push.
+
+name: Addons build
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build and release even if upstream has nothing new
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: addons-build
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: https://github.com/ddeverill/SteamlessController.git
+  BUILD_DIR: build\release\Release
+  VIGEM_FILE: ViGEmBus_1.22.0_x64_x86_arm64.exe
+  VIGEM_URL: https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe
+  VIGEM_SHA256: 89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a
+
+jobs:
+  build:
+    runs-on: windows-latest
+    # The merge this workflow pushes would otherwise start it a second time.
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Merge upstream')
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.ADDONS_PAT || github.token }}
+
+      - name: Merge upstream
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name  'addons-bot'
+          git config user.email 'addons-bot@users.noreply.github.com'
+          git remote add upstream $env:UPSTREAM
+          git fetch upstream main
+          $upstreamSha = (git rev-parse upstream/main).Trim()
+          "upstream=$upstreamSha" >> $env:GITHUB_OUTPUT
+
+          git merge-base --is-ancestor upstream/main HEAD
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host 'Already contains upstream main.'
+            "changed=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+
+          git merge --no-edit -m "Merge upstream $($upstreamSha.Substring(0,7))" upstream/main
+          if ($LASTEXITCODE -ne 0) {
+            $files = (git diff --name-only --diff-filter=U) -join "`n- "
+            git merge --abort
+            $body = "Upstream commit $upstreamSha changed the same lines as an addon, so it could not be merged automatically.`n`nConflicting files:`n- $files`n`nMerge it by hand (``git fetch upstream; git merge upstream/main``), keep both sides, push, and the next run will build."
+            gh issue create --title "Addons: upstream merge conflict ($($upstreamSha.Substring(0,7)))" --body $body
+            throw 'Upstream merge conflict - see the issue opened in this repository.'
+          }
+          git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { throw 'Push failed. If upstream changed .github/workflows, add the ADDONS_PAT secret.' }
+          "changed=true" >> $env:GITHUB_OUTPUT
+
+      - name: Decide
+        id: decide
+        run: |
+          $build = '${{ steps.merge.outputs.changed }}' -eq 'true' -or
+                   '${{ github.event_name }}' -eq 'push' -or
+                   ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.force }}' -eq 'true')
+          "build=$($build.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          $h = Get-Content resources\resource.h -Raw
+          if ($h -notmatch '#define APP_VERSION_STR\s+"([^"]+)"') { throw 'APP_VERSION_STR not found' }
+          $tag = "addons-v$($Matches[1])-r${{ github.run_number }}"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "build=$build tag=$tag"
+
+      - name: Build
+        if: steps.decide.outputs.build == 'true'
+        run: |
+          cmake --preset release "-DADDONS_BUILD_TAG=${{ steps.decide.outputs.tag }}" "-DADDONS_UPDATE_REPO=${{ github.repository }}"
+          if ($LASTEXITCODE -ne 0) { throw 'configure failed' }
+          cmake --build --preset release
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+
+      - name: Fetch ViGEmBus installer
+        if: steps.decide.outputs.build == 'true'
+        run: |
+          Invoke-WebRequest $env:VIGEM_URL -OutFile "resources\$env:VIGEM_FILE"
+          $hash = (Get-FileHash "resources\$env:VIGEM_FILE" -Algorithm SHA256).Hash
+          if ($hash -ne $env:VIGEM_SHA256) { throw "ViGEmBus hash mismatch: got $hash" }
+
+      - name: Compile installer
+        if: steps.decide.outputs.build == 'true'
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup install failed' }
+          }
+          & $iscc resources\InnoInstallerScript.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item Output\SteamlessController-Setup.exe dist\SteamlessController-Addons-Setup.exe
+          Compress-Archive -Path "$env:BUILD_DIR\SteamlessController.exe", "$env:BUILD_DIR\SteamlessDeviceCycle.exe", "$env:BUILD_DIR\ViGEmBusProbe.exe" -DestinationPath dist\SteamlessController-Addons-exes.zip
+
+      - name: Publish release
+        if: steps.decide.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ steps.decide.outputs.tag }}'
+          $up  = '${{ steps.merge.outputs.upstream }}'
+          $notes = "Built from upstream ddeverill/SteamlessController@$($up.Substring(0,7)) plus this fork's addons:`n" +
+                   "- Trackpads on/off switch`n- Haptic vibration on/off switch`n- Check for Updates switch (checks on launch)`n`n" +
+                   "The installer is unsigned, so Windows SmartScreen may ask you to confirm (More info -> Run anyway)."
+          gh release create $tag dist\SteamlessController-Addons-Setup.exe dist\SteamlessController-Addons-exes.zip `
+            --target (git rev-parse HEAD).Trim() --title "SteamlessController + addons ($tag)" --notes $notes --latest
+          if ($LASTEXITCODE -ne 0) { throw 'release failed' }

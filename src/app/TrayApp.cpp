@@ -7,6 +7,7 @@
 #include "GameProfiles.h"
 #include "InputInjection.h"
 #include "steam/SteamController.h"
+#include "addons/Addons.h"
 #include "resource.h"
 #include <shellapi.h>
 #include <dbt.h>
@@ -162,6 +163,7 @@ bool TrayApp::Init(HINSTANCE hInstance) {
     // this app is in a position to name.
     InputInjection::SetAlertCallback(raiseAlert);
 
+    Addons::Load();  // before anything can start reading the controller
     LoadSettings();
     // Converge the startup mechanism with the loaded mode — e.g. the first
     // elevated run after enabling in-game mode migrates the Run key to the
@@ -197,6 +199,7 @@ bool TrayApp::Init(HINSTANCE hInstance) {
     // "stopped" without anyone having to reproduce the fault.
     SetTimer(m_hwnd, IDT_HEARTBEAT, HEARTBEAT_MS, nullptr);
     SetTimer(m_hwnd, IDT_STEAM_RECONCILE, STEAM_RECONCILE_MS, nullptr);
+    AddonsInit();
 
     // Start watching for Steam regardless of auto mode — the state is applied
     // only when auto mode is on, and having it warm makes toggling auto mode
@@ -267,12 +270,15 @@ LRESULT TrayApp::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         AddTrayIcon();
         return 0;
     }
+    if (AddonsHandleMessage(msg, wp, lp)) return 0;
 
     switch (msg) {
     case WM_TRAY:
         if (LOWORD(lp) == NIN_BALLOONUSERCLICK) {
             if (m_balloonAction == BalloonAction::EnableDisabledDevice)
                 EnableDisabledControllerDevice();
+            else if (m_balloonAction == BalloonAction::OpenUpdate && !m_addonUpdateUrl.empty())
+                ShellExecuteW(nullptr, L"open", m_addonUpdateUrl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             else if (m_balloonAction == BalloonAction::ViGEmDownload)
                 ShellExecuteW(nullptr, L"open", L"https://github.com/nefarius/ViGEmBus/releases/latest",
                               nullptr, nullptr, SW_SHOWNORMAL);
@@ -2187,6 +2193,9 @@ TrayPanel::Model TrayApp::BuildPanelModel() {
     m.startup        = m_startupEnabled;
     m.enableOnLaunch = m_enableOnLaunch;
     m.notifications  = m_notificationsEnabled;
+    m.trackpads      = AddonFlags::Trackpads();
+    m.haptics        = AddonFlags::Haptics();
+    m.updateCheck    = Addons::UpdateCheckEnabled();
     return m;
 }
 
@@ -2205,6 +2214,9 @@ void TrayApp::OnPanelAction(TrayPanel::Action action) {
     case TrayPanel::Action::OpenLog:        id = IDM_OPENLOG;          break;
     case TrayPanel::Action::Exit:           id = IDM_EXIT;             break;
     case TrayPanel::Action::EnableDevice:   id = IDM_ENABLE_DEVICE;    break;
+    case TrayPanel::Action::Trackpads:      id = IDM_ADDON_TRACKPADS;  break;
+    case TrayPanel::Action::Haptics:        id = IDM_ADDON_HAPTICS;    break;
+    case TrayPanel::Action::UpdateCheck:    id = IDM_ADDON_UPDATECHECK; break;
     }
     if (id != 0)
         SendMessageW(m_hwnd, WM_COMMAND, MAKEWPARAM(id, 0), 0);

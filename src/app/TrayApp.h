@@ -60,7 +60,7 @@ private:
     // What clicking the balloon should do. Balloons are transient and the click
     // arrives long after the call that raised one, so the action travels with
     // it rather than being inferred at click time.
-    enum class BalloonAction { None, ViGEmDownload, EnableDisabledDevice };
+    enum class BalloonAction { None, ViGEmDownload, EnableDisabledDevice, OpenUpdate /* addons */ };
     // Doing nothing is the default on purpose. It used to be ViGEmDownload,
     // which meant every caller that did not think about the question sent the
     // user to a driver download page — a dropped Bluetooth connection, Steam
@@ -324,6 +324,17 @@ private:
     static constexpr UINT IDM_ENABLE_DEVICE = 1015;
     static constexpr UINT IDM_MODE_PROFILE  = 1016;
     static constexpr UINT IDM_ENABLE_ON_LAUNCH = 1017;
+    // Addons. Far from upstream's range so a new upstream id cannot collide.
+    static constexpr UINT IDM_ADDON_TRACKPADS   = 1901;
+    static constexpr UINT IDM_ADDON_HAPTICS     = 1902;
+    static constexpr UINT IDM_ADDON_UPDATECHECK = 1903;
+    static constexpr UINT WM_ADDON_UPDATE       = WM_APP + 0x3A0;
+    static constexpr UINT_PTR IDT_ADDON_UPDATE  = 0x3A0;
+    static constexpr UINT ADDON_UPDATE_MS       = 12 * 60 * 60 * 1000;  // twice a day
+    std::wstring m_addonUpdateUrl;
+    std::wstring m_addonUpdateNotified;  // tag already announced this session
+    void AddonsInit();
+    bool AddonsHandleMessage(UINT msg, WPARAM wp, LPARAM lp);
     static constexpr UINT WM_TRAY           = WM_APP + 1;
     static constexpr UINT WM_STEAMSTATE     = WM_APP + 2;
     static constexpr UINT WM_ALERT          = WM_APP + 3;

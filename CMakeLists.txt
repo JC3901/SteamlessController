@@ -272,6 +272,8 @@ add_executable(SteamlessController WIN32
     src/app/RemapWindow.cpp
     src/app/SteamAppLocator.cpp
     src/app/ViGEmBusInfo.cpp
+    src/addons/Addons.cpp
+    src/addons/TrayAppAddons.cpp
     resources/app.rc
 )
 target_include_directories(SteamlessController PRIVATE
@@ -297,6 +299,22 @@ target_link_libraries(SteamlessController PRIVATE
 if (MSVC)
     target_compile_options(SteamlessController PRIVATE /W4 /WX /utf-8 /wd4828)
 endif()
+
+# Addons: what this build calls itself and where it looks for newer ones. The
+# addons workflow sets both; a local build is "dev" and checks the fork named
+# below, or GITHUB_REPOSITORY when building inside GitHub Actions.
+set(ADDONS_BUILD_TAG "dev" CACHE STRING "Release tag this build is published under")
+if(DEFINED ENV{GITHUB_REPOSITORY})
+    set(_addons_repo_default "$ENV{GITHUB_REPOSITORY}")
+else()
+    set(_addons_repo_default "ddeverill/SteamlessController")
+endif()
+set(ADDONS_UPDATE_REPO "${_addons_repo_default}" CACHE STRING "owner/repo whose releases the update checker reads")
+target_compile_definitions(SteamlessController PRIVATE
+    ADDONS_BUILD_TAG="${ADDONS_BUILD_TAG}"
+    ADDONS_UPDATE_REPO="${ADDONS_UPDATE_REPO}"
+)
+target_link_libraries(SteamlessController PRIVATE winhttp)
 
 # Customize window check — hosts the real RemapWindow in WebView2 with no controller
 # and no tray, and saves a picture of it, so how the page truly renders (the bundled

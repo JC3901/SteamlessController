@@ -4,6 +4,7 @@
 #include "ViGEmBusInfo.h"
 #include "VirtualController.h"
 #include "TrackpadInput.h"
+#include "addons/AddonFlags.h"
 #include "KeyInput.h"
 #include "TouchKeyboard.h"
 #include "steam/SteamController.h"
@@ -1585,6 +1586,17 @@ void ControllerManager::ReadLoop(Slot* slot) {
                 EventLog::Write("POWEROFF: still reporting after %lld s, resuming input",
                                 static_cast<long long>(kPowerOffGrace.count()));
             }
+        }
+
+        // Addons: trackpads off. Scrubbed from the report itself, before
+        // anything reads it, so every consumer — the pads' bindings, the mouse,
+        // taps, the virtual pad and the click haptics — sees both pads as
+        // untouched. Switching off mid-touch therefore reads as a lift and
+        // releases whatever the touch was holding.
+        if (!AddonFlags::Trackpads()) {
+            if (n > 4) buf[4] &= static_cast<uint8_t>(~(SteamController::BTN_TP_RT | SteamController::BTN_TP_RT_CLICK));
+            if (n > 5) buf[5] &= static_cast<uint8_t>(~(SteamController::BTN_TP_LT | SteamController::BTN_TP_LT_CLICK));
+            if (n > 18) memset(buf + 18, 0, (std::min<size_t>)(n, 30) - 18);
         }
 
         // Whether each pad is pressed has to be settled before the pads are
