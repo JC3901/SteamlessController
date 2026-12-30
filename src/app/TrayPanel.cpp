@@ -609,11 +609,13 @@ struct TrayPanel::Impl : PanelAccessibility::Host {
         lo.div2 = y;  y += 1.f;
         y += 6.f;
         lo.rowAct[lo.rowCount++] = Action::Startup;
-        if (model.manual || launchT > 0.f) lo.rowAct[lo.rowCount++] = Action::EnableOnLaunch;
         lo.rowAct[lo.rowCount++] = Action::Notifications;
         lo.rowAct[lo.rowCount++] = Action::Trackpads;
         lo.rowAct[lo.rowCount++] = Action::Haptics;
         lo.rowAct[lo.rowCount++] = Action::UpdateCheck;
+        // Last, so that coming and going with Manual mode it grows off the end of
+        // the list instead of pushing the rows apart from the middle.
+        if (model.manual || launchT > 0.f) lo.rowAct[lo.rowCount++] = Action::EnableOnLaunch;
         for (int i = 0; i < lo.rowCount; ++i) {
             const bool launch = (lo.rowAct[i] == Action::EnableOnLaunch);
             const float h = launch ? 40.f * launchT : 40.f;
@@ -784,7 +786,7 @@ struct TrayPanel::Impl : PanelAccessibility::Host {
             IconGamepad(lo.tile, 24.f, live ? 0xbfe3ff : 0x9aa5b0, live ? 0x0a4a78 : 0x2a323c);
         }
 
-        Text(L"Steamless Mode", lo.title, 16.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, kText);
+        Text(L"SteamlessController", lo.title, 16.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, kText);
 
         // Status line: dot, text, and the battery when there is a reading.
         {

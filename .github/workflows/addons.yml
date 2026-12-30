@@ -1,8 +1,9 @@
 # Keeps this fork's addons in every build.
 #
 # Once a day (and whenever you push, or press "Run workflow"):
-#   1. merges the newest ddeverill/SteamlessController main into this fork,
-#      so upstream's fixes arrive with the addons still on top;
+#   1. merges the newest ddeverill/SteamlessController main into this fork's
+#      code inside the build machine (nothing is pushed back), so upstream's
+#      fixes arrive with the addons still on top;
 #   2. builds the app and the installer (unsigned — there is no SignPath here);
 #   3. publishes a GitHub release tagged addons-v<version>-r<run>, which is what
 #      the app's "Check for Updates" switch looks for.
@@ -10,12 +11,9 @@
 # A scheduled run with nothing new upstream stops after step 1, so releases
 # only appear when something actually changed.
 #
-# If upstream ever changes the same lines as an addon, the merge stops, an issue
-# is opened in this fork describing it, and nothing is built until it is fixed.
-#
-# Optional secret ADDONS_PAT: a token with "repo" and "workflow" scopes. Only
-# needed if upstream changes files under .github/workflows, which the built-in
-# token is not allowed to push.
+# If upstream ever changes the same lines as an addon, the run fails with the
+# conflicting files in its summary (GitHub emails you about failed runs), and
+# nothing is built until the addons are merged by hand.
 
 name: Addons build
 
@@ -33,7 +31,6 @@ on:
 
 permissions:
   contents: write
-  issues: write
 
 concurrency:
   group: addons-build
@@ -49,8 +46,6 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    # The merge this workflow pushes would otherwise start it a second time.
-    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Merge upstream')
     defaults:
       run:
         shell: pwsh
@@ -59,7 +54,6 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ secrets.ADDONS_PAT || github.token }}
 
       - name: Merge upstream
         id: merge
@@ -71,26 +65,30 @@ jobs:
           git remote add upstream $env:UPSTREAM
           git fetch upstream main
           $upstreamSha = (git rev-parse upstream/main).Trim()
+          $forkSha     = (git rev-parse HEAD).Trim()
           "upstream=$upstreamSha" >> $env:GITHUB_OUTPUT
+          "fork=$forkSha"         >> $env:GITHUB_OUTPUT
 
+          # New upstream = an upstream commit the last release was not built from.
+          # The release notes record it; no release yet counts as new.
+          $last = gh release view --repo ${{ github.repository }} --json body --jq .body 2>$null
+          $changed = -not ($last -and $last.Contains($upstreamSha))
+          "changed=$($changed.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+          # Merged in the runner only, never pushed: a push would be refused
+          # whenever upstream edits its own .github/workflows files.
           git merge-base --is-ancestor upstream/main HEAD
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host 'Already contains upstream main.'
-            "changed=false" >> $env:GITHUB_OUTPUT
-            exit 0
-          }
-
+          if ($LASTEXITCODE -eq 0) { Write-Host 'Fork already contains upstream main.'; exit 0 }
           git merge --no-edit -m "Merge upstream $($upstreamSha.Substring(0,7))" upstream/main
           if ($LASTEXITCODE -ne 0) {
-            $files = (git diff --name-only --diff-filter=U) -join "`n- "
+            $files = (git diff --name-only --diff-filter=U) -join ', '
             git merge --abort
-            $body = "Upstream commit $upstreamSha changed the same lines as an addon, so it could not be merged automatically.`n`nConflicting files:`n- $files`n`nMerge it by hand (``git fetch upstream; git merge upstream/main``), keep both sides, push, and the next run will build."
-            gh issue create --repo ${{ github.repository }} --title "Addons: upstream merge conflict ($($upstreamSha.Substring(0,7)))" --body $body
-            throw 'Upstream merge conflict - see the issue opened in this repository.'
+            $msg = "Upstream $($upstreamSha.Substring(0,7)) changed the same lines as an addon ($files). Nothing was built; the addons need merging by hand."
+            "## Addons: upstream merge conflict`n`n$msg" >> $env:GITHUB_STEP_SUMMARY
+            Write-Host "::error title=Upstream merge conflict::$msg"
+            exit 1
           }
-          git push origin HEAD:main
-          if ($LASTEXITCODE -ne 0) { throw 'Push failed. If upstream changed .github/workflows, add the ADDONS_PAT secret.' }
-          "changed=true" >> $env:GITHUB_OUTPUT
+          exit 0
 
       - name: Decide
         id: decide
@@ -141,9 +139,9 @@ jobs:
         run: |
           $tag = '${{ steps.decide.outputs.tag }}'
           $up  = '${{ steps.merge.outputs.upstream }}'
-          $notes = "Built from upstream ddeverill/SteamlessController@$($up.Substring(0,7)) plus this fork's addons:`n" +
+          $notes = "Built from upstream ddeverill/SteamlessController@$up plus this fork's addons:`n" +
                    "- Trackpads on/off switch`n- Haptic vibration on/off switch`n- Check for Updates switch (checks on launch)`n`n" +
                    "The installer is unsigned, so Windows SmartScreen may ask you to confirm (More info -> Run anyway)."
           gh release create $tag --repo ${{ github.repository }} dist\SteamlessController-Addons-Setup.exe dist\SteamlessController-Addons-exes.zip `
-            --target (git rev-parse HEAD).Trim() --title "SteamlessController + addons ($tag)" --notes $notes --latest
+            --target '${{ steps.merge.outputs.fork }}' --title "SteamlessController + addons ($tag)" --notes $notes --latest
           if ($LASTEXITCODE -ne 0) { throw 'release failed' }
