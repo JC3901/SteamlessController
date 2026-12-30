@@ -1,0 +1,31 @@
+# SteamlessController for CachyOS / Arch
+
+The Linux version of SteamlessController with this fork's addons. It lets you use the 2026 Steam Controller without Steam. It's a tray app that:
+
+- presents the controller to games as an **Xbox 360 pad**, with rumble
+- turns the **right trackpad into a mouse** (press = left click) and the **left trackpad into a scroll wheel** (press = right click), with click and movement haptics
+- has the addon switches: **Trackpads**, **Haptic Vibration** and **Check for Updates** (which can also install the update)
+- powers a wireless controller off with **Steam + Y**
+- steps aside while **Steam** is running, so you don't get double input (you can turn this off)
+
+## Install
+
+Download `steamless-controller-*.pkg.tar.zst` from the [latest release](https://github.com/JC3901/SteamlessController/releases/latest), then:
+
+```sh
+sudo pacman -U ~/Downloads/steamless-controller-*.pkg.tar.zst
+```
+
+Open **SteamlessController** from the app menu and switch on **Start on Login** in its tray menu. If the controller isn't picked up the first time, unplug and replug it (or turn it off and on) once, so the new udev rule applies.
+
+To build it from source instead: `cd linux && makepkg -si`.
+
+## How it works
+
+Since kernel 7.3, Linux has its own driver for this controller (hid-steam), which gives you a basic gamepad. The driver is designed to step aside while an app holds the controller's hidraw node, the way Steam does. This app does the same. When it quits, it puts the controller back in its normal mode and the kernel's gamepad returns.
+
+Settings: `~/.config/steamless-controller/settings.json`. Log: `~/.local/state/steamless-controller/log.txt` (also under **Open Log** in the tray menu).
+
+## Not in the Linux version (yet)
+
+The Windows app's remapping window, per-game profiles, gyro and DualShock 4 mode.

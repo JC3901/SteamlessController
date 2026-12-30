@@ -1,0 +1,4 @@
+#!/bin/sh
+# Launcher installed to /usr/bin.
+export PYTHONPATH="/usr/lib/steamless-controller${PYTHONPATH:+:$PYTHONPATH}"
+exec /usr/bin/python3 -m steamless_controller "$@"

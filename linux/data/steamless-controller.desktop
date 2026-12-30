@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SteamlessController
+GenericName=Steam Controller without Steam
+Comment=Use the 2026 Steam Controller as an Xbox pad and trackpad mouse without Steam
+Exec=steamless-controller
+Icon=steamless-controller
+Terminal=false
+Categories=Game;Utility;
+Keywords=steam;controller;gamepad;xbox;trackpad;
+StartupNotify=false

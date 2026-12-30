@@ -1,0 +1,13 @@
+post_install() {
+    modprobe uinput 2>/dev/null || true
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=misc 2>/dev/null || true
+    echo ">> SteamlessController installed. Start it from the app menu, then switch on"
+    echo ">> 'Start on Login' in its tray menu. If the controller isn't picked up, unplug"
+    echo ">> and replug it (or turn it off and on) once."
+}
+
+post_upgrade() {
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger --subsystem-match=hidraw --subsystem-match=misc 2>/dev/null || true
+}

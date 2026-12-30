@@ -15,3 +15,7 @@ The settings are stored in `HKCU\Software\SteamlessController\Addons`, separatel
 `.github/workflows/addons.yml` runs daily. It merges upstream `ddeverill/SteamlessController` into this fork, then builds the app and installer and publishes a release. The addon code is in `src/addons/`, and upstream files get only a few hook lines, so merges almost never conflict. If one does, the workflow opens an issue and doesn't build anything.
 
 The installer is unsigned, so SmartScreen may ask you to confirm (More info → Run anyway).
+
+## CachyOS / Linux
+
+`linux/` holds a Linux version of the app with the same addon switches. The workflow builds it as an Arch package and attaches it to every release. See `linux/README.md`.

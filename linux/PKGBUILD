@@ -1,0 +1,29 @@
+# Builds from this folder of the JC3901/SteamlessController fork:
+#   cd linux && makepkg -si
+# The release workflow sets ADDONS_PKGVER and ADDONS_BUILD_TAG.
+pkgname=steamless-controller
+pkgver=${ADDONS_PKGVER:-0.dev}
+pkgrel=1
+pkgdesc="Use the 2026 Steam Controller without Steam: Xbox pad, trackpad mouse, haptics (addons build)"
+arch=(any)
+url="https://github.com/JC3901/SteamlessController"
+license=(MIT)
+depends=(python pyside6 python-evdev polkit)
+optdepends=('xdg-utils: Open Log from the tray menu')
+install=steamless-controller.install
+source=()
+
+package() {
+    local src="$startdir"
+    install -d "$pkgdir/usr/lib/steamless-controller/steamless_controller"
+    install -m644 "$src"/steamless_controller/*.py "$pkgdir/usr/lib/steamless-controller/steamless_controller/"
+    sed -i "s/^BUILD_TAG = .*/BUILD_TAG = \"${ADDONS_BUILD_TAG:-dev}\"/" \
+        "$pkgdir/usr/lib/steamless-controller/steamless_controller/__init__.py"
+    python -m compileall -q "$pkgdir/usr/lib/steamless-controller"
+    install -Dm755 "$src/steamless-controller" "$pkgdir/usr/bin/steamless-controller"
+    install -Dm644 "$src/data/60-steamless-controller.rules" "$pkgdir/usr/lib/udev/rules.d/60-steamless-controller.rules"
+    install -Dm644 "$src/data/steamless-controller-uinput.conf" "$pkgdir/usr/lib/modules-load.d/steamless-controller.conf"
+    install -Dm644 "$src/data/steamless-controller.desktop" "$pkgdir/usr/share/applications/steamless-controller.desktop"
+    install -Dm644 "$src/data/steamless-controller.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/steamless-controller.svg"
+    install -Dm644 "$src/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

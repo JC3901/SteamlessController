@@ -1,0 +1,6 @@
+# SteamlessController: let the logged-in user open the 2026 Steam Controller
+# (wired 1302, Bluetooth 1303, puck 1304, Nereid 1305) and create the virtual
+# gamepad. Same access the Steam client's own rules give it.
+KERNEL=="hidraw*", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="130[2-5]", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*28DE:130[2-5]*", MODE="0660", TAG+="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", MODE="0660", TAG+="uaccess"

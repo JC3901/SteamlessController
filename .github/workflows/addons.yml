@@ -46,6 +46,9 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      tag: ${{ steps.decide.outputs.tag }}
     defaults:
       run:
         shell: pwsh
@@ -141,7 +144,43 @@ jobs:
           $up  = '${{ steps.merge.outputs.upstream }}'
           $notes = "Built from upstream ddeverill/SteamlessController@$up plus this fork's addons:`n" +
                    "- Trackpads on/off switch`n- Haptic vibration on/off switch`n- Check for Updates switch (checks on launch)`n`n" +
-                   "The installer is unsigned, so Windows SmartScreen may ask you to confirm (More info -> Run anyway)."
+                   "Windows: SteamlessController-Addons-Setup.exe. The installer is unsigned, so SmartScreen may ask you to confirm (More info -> Run anyway).`n`n" +
+                   "CachyOS / Arch: steamless-controller-*.pkg.tar.zst (added a few minutes after the Windows files). Install with: sudo pacman -U steamless-controller-*.pkg.tar.zst"
           gh release create $tag --repo ${{ github.repository }} dist\SteamlessController-Addons-Setup.exe dist\SteamlessController-Addons-exes.zip `
             --target '${{ steps.merge.outputs.fork }}' --title "SteamlessController + addons ($tag)" --notes $notes --latest
           if ($LASTEXITCODE -ne 0) { throw 'release failed' }
+
+  # The CachyOS / Arch package, added to the release the Windows job just made.
+  linux:
+    needs: build
+    if: needs.build.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed base-devel git github-cli python python-evdev python-pytest
+
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Test
+        run: python -m pytest -q linux/tests
+
+      - name: Package
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          # addons-v2.0-r27 -> 2.0.r27 (pacman versions can't hold '-')
+          ver="${TAG#addons-v}"; ver="${ver//-/.}"
+          useradd -m builder
+          chown -R builder linux
+          su builder -c "cd linux && ADDONS_PKGVER='$ver' ADDONS_BUILD_TAG='$TAG' makepkg --nodeps --noconfirm"
+          ls -l linux/*.pkg.tar.zst
+          bsdtar -tf linux/*.pkg.tar.zst | head -40
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: gh release upload "$TAG" linux/*.pkg.tar.zst --repo "${{ github.repository }}"
