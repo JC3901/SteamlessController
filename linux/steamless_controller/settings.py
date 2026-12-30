@@ -6,7 +6,10 @@ a plain attribute read (atomic enough in CPython) and saving is explicit.
 
 import json
 import os
+import copy
 import threading
+
+from .bindings import default_profile, DEFAULT_BUTTONS, PAD_MODES
 
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                           "steamless-controller")
@@ -22,6 +25,8 @@ DEFAULTS = {
     "scroll_speed": 100,
     "natural_scroll": True,
     "notifications": True,
+    "profiles": {"Default": default_profile()},
+    "active_profile": "Default",
 }
 
 
@@ -29,7 +34,8 @@ class Settings:
     def __init__(self, path=CONFIG_PATH):
         self._path = path
         self._lock = threading.Lock()
-        self._data = dict(DEFAULTS)
+        self._data = copy.deepcopy(DEFAULTS)
+        self.version = 0            # bumped on every change; the controller threads watch it
         self.load()
 
     def load(self):
@@ -41,6 +47,25 @@ class Settings:
                     self._data[k] = v
         except (OSError, ValueError):
             pass
+        self._repair_profiles()
+
+    def _repair_profiles(self):
+        """Fill in anything a stored profile is missing (a button added in a
+        later version, say) and make sure the active one exists."""
+        profiles = self._data["profiles"]
+        if not profiles:
+            profiles["Default"] = default_profile()
+        for name, prof in list(profiles.items()):
+            if not isinstance(prof, dict):
+                prof = profiles[name] = default_profile()
+            buttons = prof.get("buttons") if isinstance(prof.get("buttons"), dict) else {}
+            prof["buttons"] = {k: buttons.get(k, v) if isinstance(buttons.get(k, v), str) else v
+                               for k, v in DEFAULT_BUTTONS.items()}
+            for side, default in (("left_pad", "scroll"), ("right_pad", "mouse")):
+                if prof.get(side) not in PAD_MODES:
+                    prof[side] = default
+        if self._data["active_profile"] not in profiles:
+            self._data["active_profile"] = next(iter(profiles))
 
     def save(self):
         with self._lock:
@@ -60,4 +85,17 @@ class Settings:
         if name not in DEFAULTS:
             raise KeyError(name)
         self._data[name] = value
+        if name == "profiles":
+            self._repair_profiles()
+        self.version += 1
         self.save()
+
+    @property
+    def profile(self):
+        """The active profile: {"buttons": {...}, "left_pad": ..., "right_pad": ...}"""
+        return self._data["profiles"][self._data["active_profile"]]
+
+    def update_profile(self, name, profile):
+        profiles = copy.deepcopy(self._data["profiles"])
+        profiles[name] = profile
+        self.set("profiles", profiles)

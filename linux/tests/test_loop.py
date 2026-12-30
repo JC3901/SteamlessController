@@ -66,8 +66,10 @@ def test_activate_keepalive_idle_and_handback(monkeypatch):
         pads.append(p)
         return p
 
+    from steamless_controller.bindings import default_profile
     settings = types.SimpleNamespace(trackpads=True, haptics=True, pointer_speed=100,
-                                     scroll_speed=100, natural_scroll=True)
+                                     scroll_speed=100, natural_scroll=True,
+                                     profile=default_profile(), version=0)
     changes = []
     s = slot_mod.Slot(Candidate("/dev/hidraw9", "hidraw9", 0x1304, "dongle"), 0, settings,
                       make_pad, FakeMouse(), lambda: changes.append(1))

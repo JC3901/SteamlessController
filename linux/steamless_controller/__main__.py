@@ -15,6 +15,16 @@ from .settings import Settings
 log = logging.getLogger("steamless_controller")
 
 
+def _runtime_dir():
+    d = os.environ.get("XDG_RUNTIME_DIR") or STATE_DIR
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _show_request_path():
+    return os.path.join(_runtime_dir(), "steamless-controller.show")
+
+
 def _single_instance():
     runtime = os.environ.get("XDG_RUNTIME_DIR") or STATE_DIR
     os.makedirs(runtime, exist_ok=True)
@@ -30,13 +40,20 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="steamless-controller", description=f"{APP_NAME} for Linux")
     ap.add_argument("--verbose", action="store_true", help="log more detail")
     ap.add_argument("--no-tray", action="store_true", help="run without a tray icon (Ctrl+C to stop)")
+    ap.add_argument("--hidden", action="store_true", help="start in the tray without opening the window")
     args = ap.parse_args(argv)
 
     setup_logging(args.verbose)
     lock = _single_instance()
     if lock is None:
-        print("SteamlessController is already running.", file=sys.stderr)
-        return 1
+        # Already running: ask that copy to show its window, then leave.
+        try:
+            with open(_show_request_path(), "w") as f:
+                f.write("show")
+        except OSError:
+            pass
+        print("SteamlessController is already running; showing its window.", file=sys.stderr)
+        return 0
     log.info("%s for Linux, build %s", APP_NAME, BUILD_TAG)
 
     settings = Settings()
@@ -52,6 +69,7 @@ def main(argv=None):
         manager.stop()
         return 0
 
+    from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
     from .tray import Tray
 
@@ -62,13 +80,25 @@ def main(argv=None):
 
     tray_ref = []
     manager = Manager(settings, on_change=lambda: tray_ref and tray_ref[0].notify_changed())
-    tray_ref.append(Tray(app, settings, manager))
+    tray_ref.append(Tray(app, settings, manager, show_window=not args.hidden))
     manager.start()
+
+    # A second launch (from the app menu, say) leaves a note asking us to show the window.
+    def check_show_request():
+        path = _show_request_path()
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            tray_ref[0].window.present()
+    show_poll = QTimer()
+    show_poll.timeout.connect(check_show_request)
 
     # Ctrl+C / logout: hand the controller back (lizard mode on) before leaving.
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     signal.signal(signal.SIGTERM, lambda *_: app.quit())
-    from PySide6.QtCore import QTimer
+    show_poll.start(500)
     pump = QTimer()
     pump.timeout.connect(lambda: None)   # lets Python see signals while Qt runs
     pump.start(300)

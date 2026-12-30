@@ -10,7 +10,8 @@ from .hidraw import enumerate_candidates
 from .slot import Slot
 from evdev.uinput import UInputError
 
-from .virtual import VirtualPad, VirtualMouse
+from .bindings import all_key_codes
+from .virtual import VirtualPad, VirtualMouse, VirtualKeyboard
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ class Manager:
         self.on_change = on_change
         self.slots = {}             # node -> Slot
         self.mouse = None
+        self.keyboard = None
         self.steam = False
         self.problem = None         # a message for the tray, e.g. no permission
         self._lock = threading.RLock()
@@ -78,6 +80,13 @@ class Manager:
                                 for s in active],
             }
 
+    def live_buttons(self):
+        """Physical buttons held on any active controller, for the window."""
+        held = set()
+        for s in list(self.slots.values()):
+            held |= s.live
+        return held
+
     # ---- work ------------------------------------------------------------
 
     def _wanted(self):
@@ -101,7 +110,7 @@ class Manager:
                 self.on_change()
 
             if not self._wanted():
-                if self.slots or self.mouse:
+                if self.slots or self.mouse or self.keyboard:
                     self._release_all()
                     self.on_change()
                 return
@@ -119,8 +128,10 @@ class Manager:
                 try:
                     if self.mouse is None:
                         self.mouse = VirtualMouse()
+                    if self.keyboard is None:
+                        self.keyboard = VirtualKeyboard(all_key_codes())
                     self.slots[cand.node] = Slot(cand, len(self.slots), self.settings,
-                                                 VirtualPad, self.mouse, self.on_change)
+                                                 VirtualPad, self.mouse, self.on_change, self.keyboard)
                     self._failed.pop(cand.node, None)
                 except OSError as ex:
                     self._failed[cand.node] = time.monotonic()
@@ -147,3 +158,6 @@ class Manager:
             if self.mouse:
                 self.mouse.close()
                 self.mouse = None
+            if self.keyboard:
+                self.keyboard.close()
+                self.keyboard = None

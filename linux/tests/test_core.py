@@ -80,7 +80,9 @@ class FakeMouse:
 
 
 def settings(**kw):
-    d = dict(trackpads=True, haptics=True, pointer_speed=100, scroll_speed=100, natural_scroll=True)
+    from steamless_controller.bindings import default_profile
+    d = dict(trackpads=True, haptics=True, pointer_speed=100, scroll_speed=100, natural_scroll=True,
+             profile=default_profile(), version=0)
     d.update(kw)
     return types.SimpleNamespace(**d)
 
@@ -94,6 +96,19 @@ def report(b2=0, b3=0, b4=0, b5=0, lt=0, rt=0, lx=0, ly=0, rx=0, ry=0,
     struct.pack_into("<hhH", buf, 18, *lpad)
     struct.pack_into("<hhH", buf, 24, *rpad)
     return bytes(buf)
+
+
+class FakeKeyboard:
+    def __init__(self):
+        self.down, self.history = set(), []
+
+    def set_keys(self, wanted):
+        if wanted != self.down:
+            self.history.append(set(wanted))
+        self.down = set(wanted)
+
+    def release_all(self):
+        self.set_keys(set())
 
 
 def make(**kw):
@@ -279,3 +294,116 @@ def test_steam_detection(tmp_path):
     assert steam_running(str(tmp_path))
     (tmp_path / "22" / "comm").write_text("steamless\n")
     assert not steam_running(str(tmp_path))
+
+
+# ---- bindings ----------------------------------------------------------------
+
+def make_bound(buttons=None, **prof):
+    from steamless_controller.bindings import default_profile
+    p = default_profile()
+    p["buttons"].update(buttons or {})
+    p.update(prof)
+    st = settings(profile=p)
+    sc, pad, mouse, kb = FakeSC(), FakePad(), FakeMouse(), FakeKeyboard()
+    return ReportProcessor(sc, pad, mouse, st, kb), st, pad, mouse, kb
+
+
+def test_remap_face_button_to_another_pad_button():
+    proc, st, pad, mouse, kb = make_bound({"A": "pad:B"})
+    proc.process(report(b2=0x01))
+    assert pad.state[e.BTN_B] == 1 and pad.state[e.BTN_A] == 0
+
+
+def test_paddle_to_keyboard_combo_and_release():
+    proc, st, pad, mouse, kb = make_bound({"L4": "key:KEY_LEFTCTRL+KEY_C"})
+    proc.process(report(b4=0x02))
+    assert kb.down == {e.KEY_LEFTCTRL, e.KEY_C}
+    proc.process(report())
+    assert kb.down == set()
+
+
+def test_two_buttons_on_one_target_hold_it_until_both_let_go():
+    proc, st, pad, mouse, kb = make_bound({"R4": "pad:A"})
+    proc.process(report(b2=0x01 | 0x80))
+    proc.process(report(b2=0x80))
+    assert pad.state[e.BTN_A] == 1
+    proc.process(report())
+    assert pad.state[e.BTN_A] == 0
+
+
+def test_button_to_dpad_and_trigger():
+    proc, st, pad, mouse, kb = make_bound({"R5": "pad:DPAD_LEFT", "L5": "pad:LT"})
+    proc.process(report(b3=0x01, b4=0x04))
+    assert pad.state[e.ABS_HAT0X] == -1 and pad.state[e.ABS_Z] == 255
+
+
+def test_unbound_button_does_nothing_and_qam_is_unbound_by_default():
+    proc, st, pad, mouse, kb = make_bound({"A": "none"})
+    proc.process(report(b2=0x01 | 0x10))
+    assert not any(v for k, v in pad.state.items() if k >= 0x100)
+    assert kb.down == set() and not any(mouse.buttons.values())
+
+
+def test_mouse_button_and_wheel_bindings():
+    proc, st, pad, mouse, kb = make_bound({"X": "mouse:BTN_SIDE", "Y": "mouse:WHEEL_DOWN"})
+    proc.process(report(b2=0x04 | 0x08))
+    proc.process(report(b2=0x04 | 0x08))
+    assert mouse.buttons[e.BTN_SIDE] is True
+    assert mouse.wy == -120                       # one notch per press, not per report
+
+
+def test_pad_click_rebind_and_pad_mode_off():
+    proc, st, pad, mouse, kb = make_bound({"RPAD_CLICK": "pad:A"}, right_pad="off")
+    proc.process(report(b4=0x20, rpad=(0, 0, 500)))
+    proc.process(report(b4=0x20, rpad=(9000, 0, 500)))
+    assert mouse.dx == 0                          # pointer off
+    for _ in range(2):
+        proc.process(report(b4=0x20, rpad=(9000, 0, PAD_PRESS_AREA + 5)))
+    assert pad.state[e.BTN_A] == 1 and not mouse.buttons.get(e.BTN_LEFT)
+
+
+def test_right_pad_as_scroll():
+    proc, st, pad, mouse, kb = make_bound(right_pad="scroll")
+    proc.process(report(b4=0x20, rpad=(0, 0, 500)))
+    proc.process(report(b4=0x20, rpad=(0, 6000, 500)))
+    assert mouse.wy == -120 and mouse.dx == 0
+
+
+def test_changing_a_binding_releases_what_was_held():
+    proc, st, pad, mouse, kb = make_bound({"A": "key:KEY_SPACE"})
+    proc.process(report(b2=0x01))
+    assert kb.down == {e.KEY_SPACE}
+    st.profile["buttons"]["A"] = "key:KEY_ENTER"
+    st.version += 1
+    proc.process(report(b2=0x01))
+    assert kb.history[-2:] == [set(), {e.KEY_ENTER}]
+
+
+def test_live_buttons_for_the_window():
+    proc, *_ = make_bound()
+    proc.process(report(b2=0x01, b4=0x02))
+    assert proc.live == {"A", "L4"}
+
+
+def test_settings_profiles_repair_and_persist(tmp_path):
+    from steamless_controller.settings import Settings
+    path = tmp_path / "s.json"
+    path.write_text('{"profiles": {"Game": {"buttons": {"A": "key:KEY_SPACE"}}}, "active_profile": "Gone"}')
+    s = Settings(str(path))
+    assert s.active_profile == "Game"
+    assert s.profile["buttons"]["A"] == "key:KEY_SPACE" and s.profile["buttons"]["B"] == "pad:B"
+    assert s.profile["right_pad"] == "mouse"
+    v = s.version
+    prof = s.profile
+    prof["buttons"]["L4"] = "pad:A"
+    s.update_profile("Game", prof)
+    assert s.version > v
+    assert Settings(str(path)).profile["buttons"]["L4"] == "pad:A"
+
+
+def test_describe():
+    from steamless_controller.bindings import describe
+    assert describe("pad:GUIDE") == "Xbox Guide (Xbox button)"
+    assert describe("key:KEY_LEFTCTRL+KEY_C") == "Ctrl + C"
+    assert describe("mouse:BTN_LEFT") == "Mouse left click"
+    assert describe("none") == "Nothing"

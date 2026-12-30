@@ -10,7 +10,7 @@ from PySide6.QtGui import QAction, QActionGroup, QIcon, QPainter, QPixmap, QColo
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import APP_NAME, BUILD_TAG, updater
-from .autostart import autostart_enabled, set_autostart
+from .gui import Context, MainWindow
 from .logsetup import LOG_PATH
 
 log = logging.getLogger(__name__)
@@ -48,8 +48,11 @@ class _Bridge(QObject):
 
 
 class Tray:
-    def __init__(self, app, settings, manager):
+    def __init__(self, app, settings, manager, show_window=False):
         self.app, self.settings, self.manager = app, settings, manager
+        self.ctx = Context(settings, manager)
+        self.ctx.changed.connect(self._sync_menu)
+        self._last_update = None
         self.bridge = _Bridge()
         self.bridge.changed.connect(self.refresh)
         self.bridge.update_result.connect(self._on_update_result)
@@ -65,6 +68,9 @@ class Tray:
         self.tray.activated.connect(self._activated)
         self._build_menu()
         self.tray.show()
+        self.window = MainWindow(self.ctx, self)
+        if show_window or not QSystemTrayIcon.isSystemTrayAvailable():
+            self.window.present()
 
         self.timer = QTimer()
         self.timer.timeout.connect(self.refresh)
@@ -87,50 +93,56 @@ class Tray:
         act.setChecked(getattr(self.settings, key))
 
         def flip(on):
-            self.settings.set(key, on)
+            if getattr(self.settings, key) == on:
+                return
+            self.ctx.set(key, on)
             log.info("user: %s %s", key, "on" if on else "off")
             if after:
                 after(on)
         act.toggled.connect(flip)
         menu.addAction(act)
+        self._toggles[key] = act
         return act
+
+    def _sync_menu(self):
+        for key, act in self._toggles.items():
+            act.blockSignals(True)
+            act.setChecked(getattr(self.settings, key))
+            act.blockSignals(False)
+        self._build_profiles_menu()
+
+    def _build_profiles_menu(self):
+        self.profiles_menu.clear()
+        group = QActionGroup(self.profiles_menu)
+        for name in self.settings.profiles:
+            a = QAction(name, self.profiles_menu, checkable=True)
+            a.setChecked(name == self.settings.active_profile)
+            a.triggered.connect(lambda _=False, n=name: self.ctx.set("active_profile", n))
+            group.addAction(a)
+            self.profiles_menu.addAction(a)
 
     def _build_menu(self):
         m = QMenu()
+        self._toggles = {}
         self.status_action = m.addAction("Starting…")
         self.status_action.setEnabled(False)
         m.addSeparator()
-        self._toggle(m, "Enabled", "enabled", lambda on: self.manager.rescan_now())
+        m.addAction(QIcon.fromTheme("input-gaming"), "Open SteamlessController…").triggered.connect(
+            lambda: self.window.present())
+        self.profiles_menu = m.addMenu("Profile")
+        self._build_profiles_menu()
+        m.addSeparator()
+        self._toggle(m, "Enabled", "enabled")
         m.addSeparator()
         # The addons
         self._toggle(m, "Trackpads", "trackpads")
         self._toggle(m, "Haptic Vibration", "haptics")
 
-        speed = m.addMenu("Trackpad Mouse Speed")
-        group = QActionGroup(speed)
-        for pct in (50, 75, 100, 125, 150, 200):
-            a = QAction(f"{pct}%", speed, checkable=True)
-            a.setChecked(self.settings.pointer_speed == pct)
-            a.triggered.connect(lambda _=False, v=pct: self.settings.set("pointer_speed", v))
-            group.addAction(a)
-            speed.addAction(a)
-        self._toggle(m, "Natural Scrolling", "natural_scroll")
-        m.addSeparator()
-        self._toggle(m, "Pause While Steam Is Running", "pause_for_steam",
-                     lambda on: self.manager.rescan_now())
-        self._toggle(m, "Show Notifications", "notifications")
-        auto = QAction("Start on Login", m, checkable=True)
-        auto.setChecked(autostart_enabled())
-        auto.toggled.connect(set_autostart)
-        m.addAction(auto)
-        m.addSeparator()
         self._toggle(m, "Check for Updates", "update_check",
                      lambda on: on and self.check_updates(manual=True))
         self.install_action = m.addAction("Install Update")
         self.install_action.setVisible(False)
         self.install_action.triggered.connect(self._install_update)
-        m.addAction("Check Now").triggered.connect(lambda: self.check_updates(manual=True))
-        m.addAction("Open Log").triggered.connect(self._open_log)
         m.addSeparator()
         ver = m.addAction(f"Build {BUILD_TAG}")
         ver.setEnabled(False)
@@ -139,8 +151,11 @@ class Tray:
         self.tray.setContextMenu(m)
 
     def _activated(self, reason):
-        if reason == QSystemTrayIcon.Trigger:
-            self.menu.popup(self.tray.geometry().center())
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            if self.window.isVisible() and self.window.isActiveWindow():
+                self.window.hide()
+            else:
+                self.window.present()
 
     def _open_log(self):
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
@@ -170,6 +185,8 @@ class Tray:
         self.status_action.setText(short)
         self.tray.setToolTip(f"{APP_NAME}\n{text}")
         self.tray.setIcon(self.icons[icon])
+        if hasattr(self, "window"):
+            self.window.update_status(st)
 
     def _notify(self, title, body, force=False):
         if force or self.settings.notifications:
@@ -185,6 +202,7 @@ class Tray:
 
     def _on_update_result(self, payload):
         r, manual = payload
+        self.window.settings_page.show_update(r)
         if r.ok and r.newer:
             self._update = r
             self.install_action.setText(f"Install Update ({r.latest_tag})")

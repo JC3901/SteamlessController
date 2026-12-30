@@ -150,7 +150,7 @@ class VirtualMouse:
 
     def __init__(self):
         self.ui = UInput(
-            {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE],
+            {e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE, e.BTN_SIDE, e.BTN_EXTRA],
              e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL,
                         e.REL_WHEEL_HI_RES, e.REL_HWHEEL_HI_RES]},
             name="SteamlessController Trackpad Mouse", vendor=0x28DE, product=0x13FF,
@@ -203,3 +203,39 @@ class VirtualMouse:
             if down:
                 self.button(code, False)
         self._wheel_rem = [0, 0]
+
+
+class VirtualKeyboard:
+    """For buttons bound to keyboard keys."""
+
+    def __init__(self, codes):
+        self.ui = UInput({e.EV_KEY: list(codes)}, name="SteamlessController Keyboard",
+                         vendor=0x28DE, product=0x13FE, bustype=e.BUS_VIRTUAL,
+                         phys="steamless-controller/keyboard")
+        self.down = set()
+
+    def set_keys(self, wanted):
+        """Press what is newly wanted, release what no longer is. Modifiers go
+        down first and come up last, so Ctrl+C is Ctrl+C and not C then Ctrl."""
+        mods = {e.KEY_LEFTCTRL, e.KEY_RIGHTCTRL, e.KEY_LEFTSHIFT, e.KEY_RIGHTSHIFT,
+                e.KEY_LEFTALT, e.KEY_RIGHTALT, e.KEY_LEFTMETA, e.KEY_RIGHTMETA}
+        release = self.down - wanted
+        press = wanted - self.down
+        if not release and not press:
+            return
+        for code in sorted(release, key=lambda c: c in mods):
+            self.ui.write(e.EV_KEY, code, 0)
+        for code in sorted(press, key=lambda c: c not in mods):
+            self.ui.write(e.EV_KEY, code, 1)
+        self.ui.syn()
+        self.down = set(wanted)
+
+    def release_all(self):
+        self.set_keys(set())
+
+    def close(self):
+        try:
+            self.release_all()
+            self.ui.close()
+        except OSError:
+            pass
